@@ -23,6 +23,7 @@ interface Form {
   cbmRate: string; fixedCosts: string
   galanetUsd: string; adUsd: string; packagingUsd: string; deliveryUsd: string
   marginR: string; mermaR: string; shippingBs: string; freightUsd: string; supplierShipping: string
+  plataformaR: string; bancoBuyR: string; tarjetaRecargaR: string
 }
 interface InvEntry { id: number; product: string; qty: number; fobCost: number; sellingPrice: number; sold: number; mermaR: number; date: string; imageUrl?: string }
 type PaymentMethod = 'Dólares Físicos' | 'Pago Móvil (Bs)' | 'Transferencia (Bs)' | 'USDT' | 'Fiado / Pendiente'
@@ -138,7 +139,8 @@ export default function ZyncSuite() {
     insuranceR: '0', arancelR: '0', iceR: '0', ivaR: '0',
     cbmRate: '765', fixedCosts: '0',
     galanetUsd: '0', adUsd: '0', packagingUsd: '0', deliveryUsd: '0',
-    marginR: '50', mermaR: '0', shippingBs: '0', freightUsd: '0', supplierShipping: '0'
+    marginR: '50', mermaR: '0', shippingBs: '0', freightUsd: '0', supplierShipping: '0',
+    plataformaR: '3', bancoBuyR: '1.5', tarjetaRecargaR: '1.5'
   })
 
   // --- Inventory ---
@@ -361,6 +363,16 @@ export default function ZyncSuite() {
     const ivaBase = cifUnit + arancel + ice
     const iva = ivaBase * (v('ivaR') / 100)
     const totalTaxes = insurance + arancel + ice + iva
+    
+    // ═══ NUEVAS COMISIONES (Abigail 2026-12-10) ═══
+    // 3% comisión plataforma 1688/Alibaba
+    const plataformaCommission = cifUnit * (v('plataformaR') / 100)
+    // 1.5% comisión banco al comprar dólares (Zinli, etc)
+    const bankBuyCommission = cifUnit * (v('bancoBuyR') / 100)
+    // 1.5% comisión tarjeta/recarga (pasar dólares a tarjeta)
+    const cardRechargeCommission = cifUnit * (v('tarjetaRecargaR') / 100)
+    const totalPlatformFees = plataformaCommission + bankBuyCommission + cardRechargeCommission
+    
     const freightFixed = v('freightUsd')
     const freight = freightTab === 'fixed'
       ? freightFixed / q
@@ -381,8 +393,8 @@ export default function ZyncSuite() {
     const deliveryPerUnit = deliveryTotal / q
     const totalOpex = opexMonthly / q
 
-    // costBase = suma limpia de todos los costos antes del margen
-    const costBase = cifUnit + totalTaxes + freight + supplierShippingPerUnit + totalOpex
+    // costBase = suma limpia de TODOS los costos antes del margen (incluidas las 3 comisiones)
+    const costBase = cifUnit + totalTaxes + totalPlatformFees + freight + supplierShippingPerUnit + totalOpex
     const mermaR = v('mermaR')
     const mermaAmount = costBase * (mermaR / 100)
     const costWithMerma = costBase + mermaAmount
@@ -393,6 +405,7 @@ export default function ZyncSuite() {
 
     return {
       cifUnit, insurance, arancel, ice, iva, totalTaxes,
+      plataformaCommission, bankBuyCommission, cardRechargeCommission, totalPlatformFees,
       freight, freightFixed, freightMode, supplierShippingPerUnit,
       fixedPerUnit, galanetPerUnit, adPerUnit, packagingPerUnit, deliveryPerUnit, totalOpex,
       fixedTotal, galanetTotal, adTotal, packagingTotal, deliveryTotal, opexMonthly,
@@ -1133,6 +1146,26 @@ const copiarCatalogo = () => {
                   ))}
                 </div>
 
+                <div style={secTitle}><span>🛒</span> Comisiones y Gastos de Importación</div>
+                <div style={{ background: 'rgba(249,115,22,0.04)', border: '1px solid rgba(249,115,22,0.12)', borderRadius: 10, padding: '12px 14px', marginBottom: 12 }}>
+                  <div style={{ fontSize: 9, color: C.gold, fontWeight: 700, letterSpacing: 0.5, marginBottom: 10 }}>
+                    💳 Gastos adicionales: plataforma, banco y recarga de tarjeta
+                  </div>
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+                    {([['plataformaR', 'Plataforma 1688/Alibaba (%)'], ['bancoBuyR', 'Comisión Banco USD (%)'], ['tarjetaRecargaR', 'Comisión Tarjeta Recarga (%)']] as [keyof Form, string][]).map(([k, lb]) => (
+                      <div key={k}>
+                        <label style={label}>{lb}</label>
+                        <input type="number" value={f[k]} onChange={e => chF(k, e.target.value)} style={inp} step="0.1" min="0" />
+                        {calc && calc[k === 'plataformaR' ? 'plataformaCommission' : k === 'bancoBuyR' ? 'bankBuyCommission' : 'cardRechargeCommission'] > 0 && (
+                          <div style={{ fontSize: 9, color: C.gold, marginTop: 3, fontWeight: 600 }}>
+                            ${fNum(calc[k === 'plataformaR' ? 'plataformaCommission' : k === 'bancoBuyR' ? 'bankBuyCommission' : 'cardRechargeCommission'])} por unidad
+                          </div>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
                 <hr style={{ border: 'none', borderTop: `1px solid ${C.border}`, margin: '16px 0' }} />
 
                 {/* OPEX */}
@@ -1213,6 +1246,9 @@ const copiarCatalogo = () => {
                         ...(calc.arancel > 0 ? [{ name: `Arancel (${f.arancelR}% del CIF)`, val: calc.arancel, detail: `${f.arancelR}% de $${fNum(calc.cifUnit)}`, hl: false }] : []),
                         ...(calc.ice > 0 ? [{ name: `ICE (${f.iceR}% del CIF)`, val: calc.ice, detail: `${f.iceR}% de $${fNum(calc.cifUnit)}`, hl: false }] : []),
                         ...(calc.iva > 0 ? [{ name: `IVA (${f.ivaR}% sobre CIF+Arl+ICE)`, val: calc.iva, detail: `${f.ivaR}% de $${fNum(calc.cifUnit + calc.arancel + calc.ice)}`, hl: false }] : []),
+                        ...(calc.plataformaCommission > 0 ? [{ name: `Plataforma 1688/Alibaba (${f.plataformaR}%)`, val: calc.plataformaCommission, detail: `${f.plataformaR}% de $${fNum(calc.cifUnit)}`, hl: true }] : []),
+                        ...(calc.bankBuyCommission > 0 ? [{ name: `Comisión Banco USD (${f.bancoBuyR}%)`, val: calc.bankBuyCommission, detail: `${f.bancoBuyR}% de $${fNum(calc.cifUnit)}`, hl: true }] : []),
+                        ...(calc.cardRechargeCommission > 0 ? [{ name: `Comisión Tarjeta Recarga (${f.tarjetaRecargaR}%)`, val: calc.cardRechargeCommission, detail: `${f.tarjetaRecargaR}% de $${fNum(calc.cifUnit)}`, hl: true }] : []),
                         { name: calc.freightMode === 'fixed' ? `Flete Cerrado + Almacén China` : 'Flete CBM + Almacén China', val: calc.freight + calc.supplierShippingPerUnit, detail: calc.freightMode === 'fixed' ? `$${fNum(calc.freightFixed)}÷${calc.q} + prov $${fNum(calc.supplierShippingPerUnit)}` : (cbm > 0 ? `${cbm.toFixed(4)} m³ + prov $${fNum(calc.supplierShippingPerUnit)}` : `Sin CBM + prov $${fNum(calc.supplierShippingPerUnit)}`), hl: true },
                         ...(calc.totalOpex > 0 ? [{ name: 'OPEX por Unidad (total ÷ cantidad)', val: calc.totalOpex, detail: `$${fNum(calc.opexMonthly)} total ÷ ${calc.q} uds = $${fNum(calc.totalOpex)}/ud`, hl: true }] : []),
                         ...(calc.mermaAmount > 0 ? [{ name: `Merma (${f.mermaR}%)`, val: calc.mermaAmount, detail: `${f.mermaR}% del costo base $${fNum(calc.costBase)}`, hl: true }] : []),
